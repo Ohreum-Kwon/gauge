@@ -17,4 +17,21 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Ping the live demo
-        run: curl -fsS --retry 3 --retry-delay 20 --max-time 90 https://gauge-w270.onrender.com/api/health
+        # Render's edge sometimes answers 429 to GitHub's shared runner IPs before the
+        # request reaches the app (the app has no rate limit). That says nothing about
+        # the demo's health, so it is a warning, not a failed run. Anything else that
+        # isn't a 200 still fails, because then the demo itself is likely down.
+        run: |
+          url=https://gauge-w270.onrender.com/api/health
+          for attempt in 1 2 3 4; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 90 "$url" || echo 000)
+            echo "Attempt $attempt: HTTP $code"
+            if [ "$code" = 200 ]; then exit 0; fi
+            sleep 30
+          done
+          if [ "$code" = 429 ]; then
+            echo "::warning::Render rate-limited this runner (HTTP 429); skipping this ping."
+            exit 0
+          fi
+          echo "::error::Health check failed with HTTP $code"
+          exit 1

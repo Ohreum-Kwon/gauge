@@ -41,9 +41,8 @@ def get_or_assign_next(
     item = _next_regular_item(session, project, user)
     if item is None:
         return None
-    rng = rng or random
-    if project.gold_rate > 0 and rng.random() < project.gold_rate:
-        item = _next_gold_item(session, project, user) or item
+    if project.gold_rate > 0 and (rng or random).random() < project.gold_rate:
+        item = _next_gold_item(session, project, user, rng) or item
 
     assignment = Assignment(item_id=item.id, user_id=user.id)
     session.add(assignment)
@@ -98,15 +97,18 @@ def _next_regular_item(session: Session, project: Project, user: User) -> Item |
     return session.exec(query.limit(1)).first()
 
 
-def _next_gold_item(session: Session, project: Project, user: User) -> Item | None:
+def _next_gold_item(
+    session: Session, project: Project, user: User, rng: random.Random | None = None
+) -> Item | None:
     # Random order, so labelers don't all meet the same gold items in the same sequence.
-    return session.exec(
-        select(Item)
-        .where(
-            Item.project_id == project.id,
-            col(Item.gold_answer).is_not(None),
-            _not_seen_by(user),
-        )
-        .order_by(func.random())
-        .limit(1)
-    ).first()
+    # With a seeded rng (the simulation), draw from it instead of the database, so the
+    # same seed always gives the same data.
+    unseen = select(Item).where(
+        Item.project_id == project.id,
+        col(Item.gold_answer).is_not(None),
+        _not_seen_by(user),
+    )
+    if rng is None:
+        return session.exec(unseen.order_by(func.random()).limit(1)).first()
+    ids = session.exec(unseen.with_only_columns(col(Item.id)).order_by(col(Item.id))).all()
+    return session.get(Item, rng.choice(ids)) if ids else None
